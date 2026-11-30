@@ -137,14 +137,14 @@ export async function createTestSupplier(ctx: TestContext): Promise<TestSupplier
 export async function createTestBatch(
   ctx: TestContext,
   productId: number,
-  opts: { branchId?: string; quantity?: number; purchasePrice?: number; sellingPrice?: number } = {}
+  opts: { branchId?: string; quantity?: number; purchasePrice?: number; sellingPrice?: number; expiryDate?: Date } = {}
 ) {
   return db.productBatch.create({
     data: {
       branchId: opts.branchId ?? ctx.branchId,
       productId,
       batchNumber: `BATCH-${uniqueSuffix()}`,
-      expiryDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+      expiryDate: opts.expiryDate ?? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
       purchasePrice: opts.purchasePrice ?? 5,
       sellingPrice: opts.sellingPrice ?? 10,
       quantityReceived: opts.quantity ?? 100,

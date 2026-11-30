@@ -9,6 +9,7 @@ import { daysUntilTrialExpiry } from '@/lib/company-trial';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { SidebarNav } from './sidebar-nav';
 import { LoginOverlay } from './login-overlay';
+import { NotificationBell } from './notification-bell';
 import {
   Select,
   SelectContent,
@@ -178,6 +179,7 @@ export function AppShell() {
                 ))}
               </SelectContent>
             </Select>
+            <NotificationBell />
             <Button
               variant="ghost"
               size="icon"

@@ -139,6 +139,10 @@ jobs:
           # start-server.js also requires this: the safe-start check and the
           # automatic backups. Without it the bundle would refuse to start.
           Copy-Item "scripts/server-bundle/bundle-safety.js" "$bundle/bundle-safety.js"
+          # Desktop / Startup shortcut helper and its icon
+          Copy-Item "scripts/server-bundle/create-shortcuts.bat" "$bundle/create-shortcuts.bat"
+          Copy-Item "scripts/server-bundle/create-shortcuts.ps1" "$bundle/create-shortcuts.ps1"
+          Copy-Item "scripts/server-bundle/bizness-ph-os.ico" "$bundle/bizness-ph-os.ico"
           Copy-Item "scripts/server-bundle/reset-password.js" "$bundle/reset-password.js"
           Copy-Item "scripts/server-bundle/reset-password.bat" "$bundle/reset-password.bat"
           # bcryptjs is compiled into the app's server chunks rather than
@@ -205,6 +209,17 @@ jobs:
           '@ | Set-Content -Path bundle-smoke.js
           & "bundle/node.exe" bundle-smoke.js
           if ($LASTEXITCODE -ne 0) { throw "Bundle smoke test failed" }
+
+      - name: Smoke-test the shortcut helper
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'shortcut-smoke'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item bundle/start-server.bat, bundle/create-shortcuts.ps1, bundle/bizness-ph-os.ico $dir
+          & "$dir/create-shortcuts.ps1"
+          $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Bizness-Ph-OS Server.lnk'))
+          Write-Host ("target: " + $lnk.TargetPath)
+          if ($lnk.TargetPath -ne (Join-Path $dir 'start-server.bat')) { throw "shortcut does not point at start-server.bat" }
 
       - name: Attach server bundle to the release
         uses: softprops/action-gh-release@v2

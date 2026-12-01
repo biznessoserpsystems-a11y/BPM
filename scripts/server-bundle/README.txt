@@ -45,6 +45,33 @@ So staff don't have to remember to start it:
     see docs/offline-deployment.md in the main project repository for
     the full walkthrough.
 
+BACKUPS (automatic)
+--------------------
+Every time the server starts, and then once a day while it runs, it
+saves a copy of the database AND config.json (they only work together)
+into the "backups" folder next to start-server.bat, keeping the last 14.
+Each copy is checked after it is made. If a backup fails, or the disk is
+nearly full, the Admin sees a red alert on the bell in the app.
+
+A backup on the same computer does not survive a dead disk, a fire or
+theft. Send them somewhere else: open config.json in Notepad and add a
+line (use forward slashes or double backslashes), for example
+    "backupDir": "E:/BiznessPhOS-Backups",
+pointing at a USB drive or a cloud-synced folder (OneDrive, Google Drive).
+Optional: "backupKeep": 30 (how many to keep, minimum 3) and
+"backupIntervalHours": 12. Restart the server after changing them.
+
+TO RESTORE: close the server, copy custom.db from a backup folder into
+the "db" folder (replacing the one there), copy that folder's config.json
+next to start-server.bat, then start the server.
+
+IF THE SERVER WILL NOT START AND MENTIONS config.json
+------------------------------------------------------
+It stopped on purpose: config.json is missing or damaged, and starting
+with new keys would log everyone out and make encrypted payroll data
+unreadable. Copy config.json back from your latest backup folder and
+start again. Only if no backup exists, run: start-server.bat --accept-new-secrets
+
 GENERATING LICENSE TOKENS
 --------------------------
 Setting up a new pharmacy on this server requires a license token. The

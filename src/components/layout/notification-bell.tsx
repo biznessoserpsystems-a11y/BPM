@@ -7,6 +7,7 @@ import { usePharmacyStore } from '@/lib/store';
 import { fetchJson } from '@/lib/fetch-json';
 import { useModuleAccess } from '@/hooks/use-module-access';
 import type { Alert, Severity } from '@/lib/notifications';
+import { backupAlerts, type BackupHealth } from '@/lib/backup-health';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -31,7 +32,8 @@ const STYLE: Record<Severity, { icon: typeof Info; box: string; icon_: string }>
  * soon as the problem is dealt with. Clicking one opens the screen that fixes it.
  */
 export function NotificationBell() {
-  const { selectedBranchId, setView } = usePharmacyStore();
+  const { selectedBranchId, setView, user } = usePharmacyStore();
+  const isAdmin = user?.roleName === 'ADMIN';
   const { canView } = useModuleAccess();
   const [open, setOpen] = useState(false);
 
@@ -43,8 +45,22 @@ export function NotificationBell() {
     refetchOnWindowFocus: true,
   });
 
+  // Admins also hear about the server's own health: failed or out-of-date
+  // backups, a nearly full disk. (Nothing is returned off the server bundle.)
+  const { data: backup } = useQuery<{ enabled: boolean; health?: BackupHealth }>({
+    queryKey: ['backup-status'],
+    queryFn: () => fetchJson<{ enabled: boolean; health?: BackupHealth }>('/api/v1/system/backup-status'),
+    enabled: isAdmin,
+    refetchInterval: 5 * 60 * 1000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+  const systemAlerts = backup?.enabled && backup.health ? backupAlerts(backup.health) : [];
+
   // Only what this person can actually open (Portal Access can hide a module).
-  const alerts = (data?.alerts ?? []).filter((a) => canView(a.view));
+  const alerts = [...systemAlerts, ...(data?.alerts ?? [])]
+    .filter((a) => canView(a.view))
+    .sort((a, b) => ({ critical: 0, warning: 1, info: 2 })[a.severity] - ({ critical: 0, warning: 1, info: 2 })[b.severity]);
   const critical = alerts.filter((a) => a.severity === 'critical').length;
 
   return (

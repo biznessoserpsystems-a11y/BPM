@@ -15,7 +15,7 @@ export interface Alert {
   /** a few examples, most urgent first */
   items: string[];
   /** the screen where it gets handled */
-  view: 'inventory' | 'procurement' | 'transfers';
+  view: 'inventory' | 'procurement' | 'transfers' | 'settings';
 }
 
 export interface BatchInput {

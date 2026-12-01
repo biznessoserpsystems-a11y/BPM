@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const safety = require('./bundle-safety');
 
 const ROOT = __dirname;
 const APP_DIR = path.join(ROOT, 'app');
@@ -27,10 +28,49 @@ const DB_DIR = path.join(ROOT, 'db');
 const DB_PATH = path.join(DB_DIR, 'custom.db');
 const TEMPLATE_DB_PATH = path.join(ROOT, 'template.db');
 const CONFIG_PATH = path.join(ROOT, 'config.json');
+const STATUS_PATH = path.join(DB_DIR, 'backup-status.json');
+const ALLOW_NEW_SECRETS = process.argv.includes('--accept-new-secrets');
 
+function newConfig() {
+  return {
+    port: 3210,
+    jwtSecret: crypto.randomBytes(48).toString('hex'),
+    fieldEncryptionKey: crypto.randomBytes(48).toString('hex'),
+    // Gates the /admin/licenses panel (see src/app/api/v1/admin/
+    // license-tokens/route.ts) — separate from JWT_SECRET so pharmacy
+    // staff logins can never mint license tokens themselves. Shown
+    // once below, when first generated, rather than requiring anyone
+    // to open this file by hand — but NOT reprinted on every
+    // subsequent start (see show-license-secret.bat for that), since
+    // a secret that reappears in this console on every boot is more
+    // exposure than necessary (screen-shares, remote desktop,
+    // photos, screenshots — all of which have actually happened
+    // during this app's own development).
+    licenseAdminSecret: crypto.randomBytes(32).toString('hex'),
+  };
+}
+
+// Never invents new secrets next to an existing database: a missing or
+// damaged config.json there is a STOP (see bundle-safety.js), because new
+// keys would log everyone out and make the encrypted payroll data unreadable.
 function loadOrCreateConfig() {
-  try {
-    const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  const inspected = safety.inspectConfig(CONFIG_PATH);
+  const decision = safety.startupDecision({
+    configState: inspected.state,
+    dbExists: fs.existsSync(DB_PATH),
+    allowNewSecrets: ALLOW_NEW_SECRETS,
+  });
+
+  if (decision.action === 'refuse') {
+    // Keep the damaged file rather than overwrite it, and point at the
+    // newest backup, which carries its own copy of config.json.
+    const latest = safety.latestBackupPath(path.join(ROOT, 'backups'));
+    console.error(safety.refusalMessage({ reason: decision.reason, detail: inspected.reason, latestBackup: latest }));
+    process.exit(1);
+  }
+
+  if (decision.action === 'use') {
+    const config = inspected.config;
     // Upgrade path: a bundle started before this field existed won't have
     // it yet — add it in place rather than requiring a fresh install.
     let isNewLicenseSecret = false;
@@ -40,26 +80,16 @@ function loadOrCreateConfig() {
       isNewLicenseSecret = true;
     }
     return { config, isNewLicenseSecret };
-  } catch {
-    const config = {
-      port: 3210,
-      jwtSecret: crypto.randomBytes(48).toString('hex'),
-      fieldEncryptionKey: crypto.randomBytes(48).toString('hex'),
-      // Gates the /admin/licenses panel (see src/app/api/v1/admin/
-      // license-tokens/route.ts) — separate from JWT_SECRET so pharmacy
-      // staff logins can never mint license tokens themselves. Shown
-      // once below, when first generated, rather than requiring anyone
-      // to open this file by hand — but NOT reprinted on every
-      // subsequent start (see show-license-secret.bat for that), since
-      // a secret that reappears in this console on every boot is more
-      // exposure than necessary (screen-shares, remote desktop,
-      // photos, screenshots — all of which have actually happened
-      // during this app's own development).
-      licenseAdminSecret: crypto.randomBytes(32).toString('hex'),
-    };
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
-    return { config, isNewLicenseSecret: true };
   }
+
+  if (decision.forced && fs.existsSync(CONFIG_PATH)) {
+    const aside = CONFIG_PATH + '.damaged-' + Date.now();
+    fs.renameSync(CONFIG_PATH, aside);
+    console.log('The old config.json was kept as ' + path.basename(aside));
+  }
+  const config = newConfig();
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
+  return { config, isNewLicenseSecret: true };
 }
 
 function ensureDatabase() {
@@ -118,9 +148,43 @@ if (isNewLicenseSecret) {
 }
 console.log('========================================================');
 console.log('');
+console.log('Backups: ' + safety.settingsFrom(config, ROOT).backupDir + '  (a copy is taken at every start and then daily)');
 console.log('Leave this window open while staff are using the system.');
 console.log('Closing it will shut the server down for everyone connected.');
 console.log('');
+
+let backupRunning = false;
+async function runBackupIfDue(settings, { atStartup }) {
+  if (backupRunning) return;
+  const now = new Date();
+  const status = safety.readStatus(STATUS_PATH);
+  // At startup, back up unless one was taken in the last hour (restarting
+  // all day shouldn't fill the folder); while running, once per interval.
+  const due = atStartup
+    ? !status || !status.lastSuccessAt || now - Date.parse(status.lastSuccessAt) >= 60 * 60 * 1000
+    : safety.isBackupDue(status, now, settings.intervalMs);
+  if (!due) return;
+  backupRunning = true;
+  let prisma;
+  try {
+    // At startup nothing else has the file open, so a plain copy is exact;
+    // while the server is running, ask SQLite itself for a clean snapshot.
+    let snapshot;
+    if (!atStartup) {
+      const { PrismaClient } = require(path.join(APP_DIR, 'node_modules', '@prisma', 'client'));
+      prisma = new PrismaClient({ datasourceUrl: `file:${DB_PATH}` });
+      snapshot = safety.makeLiveSnapshot(prisma);
+    }
+    const result = await safety.createBackup({ dbPath: DB_PATH, configPath: CONFIG_PATH, backupDir: settings.backupDir, statusPath: STATUS_PATH, keep: settings.keep, now, snapshot });
+    if (result.ok) console.log(`Backup saved: ${result.path}`);
+    else console.error(`WARNING: backup failed — ${result.error}`);
+  } catch (err) {
+    console.error('WARNING: backup failed — ' + (err && err.message ? err.message : err));
+  } finally {
+    if (prisma) await prisma.$disconnect().catch(() => {});
+    backupRunning = false;
+  }
+}
 
 async function upgradeThenStart() {
   // Upgrade BEFORE the server (and its database engine) opens the file.
@@ -142,6 +206,10 @@ async function upgradeThenStart() {
     process.exit(1);
   }
 
+  const backupSettings = safety.settingsFrom(config, ROOT);
+  await runBackupIfDue(backupSettings, { atStartup: true });
+  setInterval(() => { runBackupIfDue(backupSettings, { atStartup: false }); }, 60 * 60 * 1000).unref();
+
   const child = spawn(process.execPath, [path.join(APP_DIR, 'server.js')], {
     cwd: APP_DIR,
     env: {
@@ -153,6 +221,10 @@ async function upgradeThenStart() {
       JWT_SECRET: config.jwtSecret,
       FIELD_ENCRYPTION_KEY: config.fieldEncryptionKey,
       LICENSE_ADMIN_SECRET: config.licenseAdminSecret,
+      // read by /api/v1/system/backup-status so admins can see backup health
+      BACKUP_STATUS_FILE: STATUS_PATH,
+      BACKUP_DIR: backupSettings.backupDir,
+      BACKUP_INTERVAL_HOURS: String(backupSettings.intervalMs / 3600000),
     },
     stdio: 'inherit',
   });

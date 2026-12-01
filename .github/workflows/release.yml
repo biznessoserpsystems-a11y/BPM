@@ -81,7 +81,7 @@ jobs:
       # Pin a specific Node LTS build for the portable runtime bundled
       # onto the end user's machine — bump deliberately, not silently,
       # since it's what actually executes on pharmacy computers.
-      BUNDLED_NODE_VERSION: 22.11.0
+      BUNDLED_NODE_VERSION: 22.23.5
     steps:
       - uses: actions/checkout@v4
 
@@ -136,6 +136,9 @@ jobs:
           # database up to date (new tables) before the server opens it —
           # without it the bundle would refuse to start.
           Copy-Item "scripts/server-bundle/ensure-schema.js" "$bundle/ensure-schema.js"
+          # start-server.js also requires this: the safe-start check and the
+          # automatic backups. Without it the bundle would refuse to start.
+          Copy-Item "scripts/server-bundle/bundle-safety.js" "$bundle/bundle-safety.js"
           Copy-Item "scripts/server-bundle/reset-password.js" "$bundle/reset-password.js"
           Copy-Item "scripts/server-bundle/reset-password.bat" "$bundle/reset-password.bat"
           # bcryptjs is compiled into the app's server chunks rather than
@@ -186,6 +189,18 @@ jobs:
             await old.userPermission.findMany();
             console.log('upgrade of an older database: ok (' + result.applied.join(', ') + ')');
             await old.$disconnect();
+
+            // 3. a live backup of the real database engine verifies, and the safe-start check refuses a database with no config
+            const safety = require(path.resolve('bundle', 'bundle-safety.js'));
+            const live = new PrismaClient({ datasourceUrl: 'file:' + copy });
+            const cfg = path.join(dir, 'config.json');
+            fs.writeFileSync(cfg, JSON.stringify({ jwtSecret: 'x'.repeat(64), fieldEncryptionKey: 'y'.repeat(64) }));
+            const backup = await safety.createBackup({ dbPath: copy, configPath: cfg, backupDir: path.join(dir, 'backups'), statusPath: path.join(dir, 'db', 'backup-status.json'), keep: 3, snapshot: safety.makeLiveSnapshot(live) });
+            await live.$disconnect();
+            if (!backup.ok) { console.error('backup failed: ' + backup.error); process.exit(1); }
+            console.log('live backup: ok (' + backup.method + ')');
+            const gone = safety.startupDecision({ configState: 'missing', dbExists: true, allowNewSecrets: false });
+            if (gone.action !== 'refuse') { console.error('start-up would invent new secrets next to an existing database'); process.exit(1); }
           })().catch((e) => { console.error(e); process.exit(1); });
           '@ | Set-Content -Path bundle-smoke.js
           & "bundle/node.exe" bundle-smoke.js

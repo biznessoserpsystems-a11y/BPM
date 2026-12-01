@@ -14,6 +14,10 @@ SETUP (one time)
 3. The first time it runs, Windows may show a firewall prompt
    ("Windows Defender Firewall has blocked some features...") — click
    "Allow access" so other computers on your network can reach it.
+   TIP: double-click create-shortcuts.bat once. It puts a "Bizness-Ph-OS
+   Server" icon on the Desktop (and can also start the server
+   automatically when the computer turns on). Run it again if you ever
+   move this folder.
 4. A window will open showing two addresses:
      - one for using the app on this computer
      - one for every OTHER computer to use (starts with your network's

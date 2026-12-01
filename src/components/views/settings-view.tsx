@@ -41,6 +41,7 @@ import { InventoryPermissionsSection } from '@/components/views/inventory-permis
 import { toast } from 'sonner';
 import { usePharmacyStore, authFetch } from '@/lib/store';
 import { fetchJson } from '@/lib/fetch-json';
+import type { BackupHealth } from '@/lib/backup-health';
 import { ErrorBanner, errorMessage } from '@/components/ui/error-banner';
 import { ACCESS_LEVELS, type ModuleAccessLevel } from '@/lib/portals';
 
@@ -163,6 +164,47 @@ export function SettingsView() {
 // BACKUP & RESTORE
 // =============================================================================
 
+function AutomaticBackupCard() {
+  const { user } = usePharmacyStore();
+  const isAdmin = user?.roleName === 'ADMIN';
+  const { data } = useQuery<{ enabled: boolean; health?: BackupHealth; backupDir?: string | null; keep?: number | null; lastBackupBytes?: number | null; intervalHours?: number }>({
+    queryKey: ['backup-status'],
+    queryFn: () => fetchJson('/api/v1/system/backup-status'),
+    enabled: isAdmin,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  if (!isAdmin || !data?.enabled || !data.health) return null;
+  const h = data.health;
+  const tone = h.level === 'critical' ? 'bg-rose-100 text-rose-700' : h.level === 'warning' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700';
+  return (
+    <Card className="md:col-span-2">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base flex items-center gap-2">
+          <DatabaseBackup className="h-4 w-4 text-teal-600" /> Automatic backups
+          <Badge className={tone}>{h.level === 'ok' ? 'Healthy' : h.level === 'critical' ? 'Needs action' : 'Check soon'}</Badge>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <p>
+          {h.lastSuccessAt ? <>Last backup: <strong>{new Date(h.lastSuccessAt).toLocaleString()}</strong></> : <strong>No backup has been made yet.</strong>}
+          {data.lastBackupBytes ? <> · {(data.lastBackupBytes / 1048576).toFixed(1)} MB</> : null}
+        </p>
+        <p className="text-muted-foreground">
+          The server saves the database together with its config.json every {data.intervalHours === 24 ? 'day' : `${data.intervalHours} hours`} and at each start, keeping the last {data.keep ?? 14}.
+          Folder: <code className="rounded bg-muted px-1">{data.backupDir}</code>
+        </p>
+        <p className="text-muted-foreground">
+          A backup on the same computer does not survive a dead disk or theft. Set <code className="rounded bg-muted px-1">backupDir</code> in config.json to a USB drive or cloud-synced folder, or copy that folder somewhere else regularly.
+        </p>
+        {h.issues.map((i) => (
+          <p key={i.id} className={i.level === 'critical' ? 'text-rose-700' : 'text-amber-700'}><strong>{i.title}.</strong> {i.detail}</p>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
 function BackupSection() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
@@ -233,6 +275,7 @@ function BackupSection() {
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
+      <AutomaticBackupCard />
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2"><Download className="h-4 w-4 text-teal-600" /> Backup</CardTitle>

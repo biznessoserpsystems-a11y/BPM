@@ -131,6 +131,43 @@ describe('backups', () => {
   });
 });
 
+describe('restoring a backup', () => {
+  const safeDir = () => path.join(dir, 'before-restore');
+  it('puts the backup database and config back, keeping a safety copy of what was there', async () => {
+    const b = await backup();
+    fs.writeFileSync(dbPath, Buffer.concat([Buffer.from('SQLite format 3\u0000', 'latin1'), Buffer.alloc(100, 9)]));
+    fs.writeFileSync(configPath, JSON.stringify({ ...goodConfig, port: 4000 }));
+    fs.writeFileSync(dbPath + '-wal', 'stale');
+    const r = safety.restoreBackup({ backupPath: b.path, dbPath, configPath, safeDir: safeDir(), now: at(30) });
+    expect(fs.readFileSync(dbPath)).toEqual(fs.readFileSync(path.join(b.path, 'custom.db')));
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf8'))).toEqual(goodConfig);
+    expect(fs.existsSync(dbPath + '-wal')).toBe(false);
+    expect(fs.readFileSync(path.join(r.savedTo, 'custom.db'))[20]).toBe(9); // the replaced data is kept
+    expect(JSON.parse(fs.readFileSync(path.join(r.savedTo, 'config.json'), 'utf8')).port).toBe(4000);
+  });
+  it('works when the live files are gone entirely', async () => {
+    const b = await backup();
+    fs.rmSync(dbPath);
+    fs.rmSync(configPath);
+    safety.restoreBackup({ backupPath: b.path, dbPath, configPath, safeDir: safeDir() });
+    expect(safety.inspectConfig(configPath).state).toBe('ok');
+    expect(fs.existsSync(dbPath)).toBe(true);
+  });
+  it('refuses a backup with no config.json, a bad database, or a damaged config, changing nothing', async () => {
+    const b = await backup();
+    const before = fs.readFileSync(dbPath);
+    fs.rmSync(path.join(b.path, 'config.json'));
+    expect(() => safety.restoreBackup({ backupPath: b.path, dbPath, configPath, safeDir: safeDir() })).toThrow(/no config\.json/);
+    fs.writeFileSync(path.join(b.path, 'config.json'), '{ nope');
+    expect(() => safety.restoreBackup({ backupPath: b.path, dbPath, configPath, safeDir: safeDir() })).toThrow(/damaged/);
+    fs.writeFileSync(path.join(b.path, 'config.json'), JSON.stringify(goodConfig));
+    fs.writeFileSync(path.join(b.path, 'custom.db'), 'garbage');
+    expect(() => safety.restoreBackup({ backupPath: b.path, dbPath, configPath, safeDir: safeDir() })).toThrow(/valid custom\.db/);
+    expect(fs.readFileSync(dbPath)).toEqual(before);
+    expect(() => safety.restoreBackup({ backupPath: dir, dbPath, configPath, safeDir: safeDir() })).toThrow(/not a backup folder/);
+  });
+});
+
 describe('live snapshot of a running database', () => {
   it('uses SQLite itself to copy a real database, and the copy holds the data', async () => {
     const live = path.join(dir, 'db', 'live.db');

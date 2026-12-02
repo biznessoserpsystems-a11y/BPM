@@ -65,9 +65,13 @@ pointing at a USB drive or a cloud-synced folder (OneDrive, Google Drive).
 Optional: "backupKeep": 30 (how many to keep, minimum 3) and
 "backupIntervalHours": 12. Restart the server after changing them.
 
-TO RESTORE: close the server, copy custom.db from a backup folder into
-the "db" folder (replacing the one there), copy that folder's config.json
-next to start-server.bat, then start the server.
+TO RESTORE: stop the server (close its window, or stop the Windows
+service), then double-click restore-backup.bat. It lists your backups,
+you type the number of the one you want, and confirm by typing RESTORE.
+What was there before is kept in the "before-restore" folder, so a wrong
+choice can be undone. If your backups are on another drive:
+    restore-backup.bat --from "E:\BiznessPhOS-Backups"
+Then start the server again and check the latest records.
 
 IF THE SERVER WILL NOT START AND MENTIONS config.json
 ------------------------------------------------------

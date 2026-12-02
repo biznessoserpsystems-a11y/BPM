@@ -139,6 +139,9 @@ jobs:
           # start-server.js also requires this: the safe-start check and the
           # automatic backups. Without it the bundle would refuse to start.
           Copy-Item "scripts/server-bundle/bundle-safety.js" "$bundle/bundle-safety.js"
+          # Restore helper (lists backups, restores one safely)
+          Copy-Item "scripts/server-bundle/restore-backup.js" "$bundle/restore-backup.js"
+          Copy-Item "scripts/server-bundle/restore-backup.bat" "$bundle/restore-backup.bat"
           # Desktop / Startup shortcut helper and its icon
           Copy-Item "scripts/server-bundle/create-shortcuts.bat" "$bundle/create-shortcuts.bat"
           Copy-Item "scripts/server-bundle/create-shortcuts.ps1" "$bundle/create-shortcuts.ps1"

@@ -223,7 +223,42 @@ function makeLiveSnapshot(prisma) {
   };
 }
 
+/**
+ * Puts a backup back: database + config.json from the SAME backup folder.
+ * Whatever is there now is first copied to before-restore/<timestamp>/ so a
+ * wrong choice can be undone. Throws an Error with a plain-words message.
+ */
+function restoreBackup({ backupPath, dbPath, configPath, safeDir, now = new Date() }) {
+  const srcDb = path.join(backupPath, 'custom.db');
+  const srcCfg = path.join(backupPath, 'config.json');
+  if (!BACKUP_NAME.test(path.basename(backupPath))) throw new Error('that is not a backup folder');
+  if (!fs.existsSync(srcDb) || !looksLikeSqlite(srcDb)) throw new Error('that backup has no valid custom.db, so it was not used');
+  if (!fs.existsSync(srcCfg)) throw new Error('that backup has no config.json (an old backup?) — without it the data cannot be unlocked, so it was not used');
+  if (inspectConfig(srcCfg).state !== 'ok') throw new Error('the config.json in that backup is damaged, so it was not used');
+
+  const saved = path.join(safeDir, backupFolderName(now).replace('backup-', 'before-restore-'));
+  fs.mkdirSync(saved, { recursive: true });
+  if (fs.existsSync(dbPath)) fs.copyFileSync(dbPath, path.join(saved, 'custom.db'));
+  if (fs.existsSync(configPath)) fs.copyFileSync(configPath, path.join(saved, 'config.json'));
+
+  const tmpDb = dbPath + '.restoring';
+  try {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.copyFileSync(srcDb, tmpDb);
+    for (const ext of ['-wal', '-shm', '-journal']) fs.rmSync(dbPath + ext, { force: true });
+    fs.renameSync(tmpDb, dbPath);
+    fs.copyFileSync(srcCfg, configPath);
+  } catch (err) {
+    fs.rmSync(tmpDb, { force: true });
+    if (err && (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES')) {
+      throw new Error('a file is in use — stop the server first, then try again (nothing was changed except a safety copy in ' + saved + ')');
+    }
+    throw err;
+  }
+  return { savedTo: saved };
+}
+
 module.exports = {
   DEFAULTS, inspectConfig, startupDecision, refusalMessage, settingsFrom, backupFolderName, listBackups, latestBackupPath,
-  pruneBackups, readStatus, writeStatus, isBackupDue, createBackup, makeLiveSnapshot, freeBytesOf,
+  pruneBackups, restoreBackup, readStatus, writeStatus, isBackupDue, createBackup, makeLiveSnapshot, freeBytesOf,
 };
